@@ -9,6 +9,20 @@ const bases = {
 const queues = {tts:Promise.resolve(),mt:Promise.resolve()};
 const sessions = {tts:crypto.randomUUID().replaceAll('-',''),mt:crypto.randomUUID().replaceAll('-','')};
 
+// Keep saved lessons and audio snapshots in their original format. Only convert
+// names at the service boundary to match the current ILRDF options.
+export function serviceEthnicity(ethnicity) {
+  return ethnicity.endsWith('語') ? ethnicity : `${ethnicity}語`;
+}
+export function serviceVoice(voice) {
+  const parts=voice.split('_');
+  if(parts[0].endsWith('語'))return voice;
+  const [ethnicity,...rest]=parts;
+  const speaker=rest.pop();
+  const dialect=rest.join('_').replace('霧台','霧臺');
+  return `${dialect}${serviceEthnicity(ethnicity)}_${speaker}`;
+}
+
 // Gradio's /call/{name}/{event_id} SSE shortcut does not support a custom session_hash.
 // Use the queue stream to preserve the selected ethnicity in the SAME session.
 async function gradioCall(kind, endpoint, data, signal) {
@@ -64,8 +78,8 @@ export async function synthesizeSpeech({text,ethnicity,voice}) {
   if(audioCache.has(key))return audioCache.get(key);
   if(audioInFlight.has(key))return audioInFlight.get(key);
   const pending=serial('tts',async signal=>{
-    await gradioCall('tts','lambda',[ethnicity],signal);
-    const [file]=await gradioCall('tts','default_speaker_tts',[voice,text],signal);
+    await gradioCall('tts','lambda',[serviceEthnicity(ethnicity)],signal);
+    const [file]=await gradioCall('tts','default_speaker_tts',[serviceVoice(voice),text],signal);
     const url=file?.url || (file?.path?`${CONFIG.TTS_API_URL}gradio_api/file=${file.path}`:'');
     if(!/^https:\/\//.test(url))throw Error('沒有取得可播放的音檔。');
     audioCache.set(key,url);if(audioCache.size>100)audioCache.delete(audioCache.keys().next().value);
@@ -79,7 +93,7 @@ export async function translateText({text,ethnicity,language,direction}) {
   if(text.length>3000)throw Error('翻譯文字過長。');
   return serial('mt',async signal=>{
     const toNative=direction==='toNative';
-    await gradioCall('mt',toNative?'to_formosan_languages':'to_zh_languages',[ethnicity],signal);
+    await gradioCall('mt',toNative?'to_formosan_languages':'to_zh_languages',[serviceEthnicity(ethnicity)],signal);
     const data=toNative?[text,'zho_Hant',language]:[text,language,'zho_Hant'];
     const [result]=await gradioCall('mt',toNative?'translate_1':'translate',data,signal);
     if(typeof result!=='string'||!result.trim())throw Error('翻譯服務未回傳文字。');
